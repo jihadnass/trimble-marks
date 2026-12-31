@@ -4,5 +4,8 @@
   "icon": "https://cdn-icons-png.flaticon.com/512/1828/1828919.png",
   "description": "Places 3D text markups showing the mark number for selected members.",
   "configCommand": "do_config",
-  "enabled": true
+  "enabled": true,
+  "capabilities": [
+    "3dViewer"
+  ]
 }
