@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auto Member Marks</title>
+  <script src="https://trimble.com"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 16px;
+      color: #252a2e;
+      background: #ffffff;
+    }
+    h3 { margin-top: 0; font-size: 16px; }
+    label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+    input, select {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 8px;
+      margin-bottom: 12px;
+      border: 1px solid #cbd2d9;
+      border-radius: 4px;
+      font-size: 13px;
+    }
+    button {
+      width: 100%;
+      padding: 10px;
+      background-color: #0063a3;
+      color: #ffffff;
+      border: none;
+      border-radius: 4px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background-color: #004f83; }
+    button:disabled { background-color: #9aa5b1; cursor: not-allowed; }
+    #status {
+      margin-top: 12px;
+      font-size: 12px;
+      line-height: 1.4;
+      color: #52606d;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <h3>Stamp Member Marks</h3>
+
+  <label for="propName">Property Name to Display</label>
+  <input
+    type="text"
+    id="propName"
+    value="Assembly/Cast unit Mark"
+    placeholder="e.g., Assembly/Cast unit Mark, Part Mark, Mark"
+  />
+
+  <label for="offsetZ">Label Vertical Offset (mm)</label>
+  <input type="number" id="offsetZ" value="250" step="50" />
+
+  <button id="stampBtn" disabled>Connecting to Viewer...</button>
+  <div id="status">Select members in the 3D model, then click the button above.</div>
+
+  <script>
+    let API = null;
+    const stampBtn = document.getElementById("stampBtn");
+    const statusEl = document.getElementById("status");
+
+    // 1. Connect to Trimble Connect Workspace API
+    async function init() {
+      try {
+        API = await TrimbleConnectWorkspace.connect(
+          window.parent,
+          (event, args) => {
+            // Optional: listen to selection changes if desired
+          },
+          30000
+        );
+        stampBtn.disabled = false;
+        stampBtn.textContent = "Label Selected Members";
+      } catch (err) {
+        statusEl.textContent = "Failed to connect to Trimble Connect: " + err.message;
+      }
+    }
+
+    // Helper: Find property value across all PropertySets on an object
+    function findPropertyValue(objProps, targetName) {
+      const normalizedTarget = targetName.trim().toLowerCase();
+
+      // Check top-level product fields first (e.g. Name / Tag)
+      if (objProps.product) {
+        if (normalizedTarget === "name" && objProps.product.name) return objProps.product.name;
+        if (normalizedTarget === "tag" && objProps.product.tag) return objProps.product.tag;
+      }
+
+      // Search inside IFC Property Sets (Tekla Assembly, Tekla Common, etc.)
+      if (Array.isArray(objProps.properties)) {
+        for (const pset of objProps.properties) {
+          if (!Array.isArray(pset.properties)) continue;
+          for (const prop of pset.properties) {
+            if (prop.name && prop.name.trim().toLowerCase() === normalizedTarget) {
+              return prop.value !== undefined && prop.value !== null ? String(prop.value) : null;
+            }
+          }
+        }
+      }
+      return null;
+    }
+
+    // 2. Read selection and create TextMarkups
+    stampBtn.addEventListener("click", async () => {
+      if (!API) return;
+      const targetProp = document.getElementById("propName").value;
+      const offsetZ = Number(document.getElementById("offsetZ").value) || 0;
+
+      if (!targetProp.trim()) {
+        statusEl.textContent = "Please enter a property name first.";
+        return;
+      }
+
+      stampBtn.disabled = true;
+      statusEl.textContent = "Reading selected members...";
+
+      try {
+        const selection = await API.viewer.getSelection();
+        if (!selection || selection.length === 0) {
+          statusEl.textContent = "No objects selected. Select one or more members in the 3D view first.";
+          stampBtn.disabled = false;
+          return;
+        }
+
+        const markupsToAdd = [];
+        let missingPropCount = 0;
+
+        for (const modelGroup of selection) {
+          const modelId = modelGroup.modelId;
+          const runtimeIds = modelGroup.objectRuntimeIds || [];
+          if (runtimeIds.length === 0) continue;
+
+          // Fetch properties & 3D coordinates (position is returned in meters)
+          const objectsData = await API.viewer.getObjectProperties(modelId, runtimeIds);
+
+          for (const obj of objectsData) {
+            const markValue = findPropertyValue(obj, targetProp);
+            if (!markValue) {
+              missingPropCount++;
+              continue;
+            }
+
+            if (!obj.position) continue;
+
+            // Convert object position from meters to millimeters for MarkupPick
+            const px = obj.position.x * 1000;
+            const py = obj.position.y * 1000;
+            const pz = obj.position.z * 1000;
+
+            markupsToAdd.push({
+              text: markValue,
+              color: { r: 0, g: 99, b: 163, a: 255 },
+              start: {
+                positionX: px,
+                positionY: py,
+                positionZ: pz,
+                modelId: modelId,
+                objectId: obj.id
+              },
+              end: {
+                positionX: px,
+                positionY: py,
+                positionZ: pz + offsetZ
+              }
+            });
+          }
+        }
+
+        if (markupsToAdd.length === 0) {
+          statusEl.textContent =
+            `No labels created. Could not find property "${targetProp}" on the selected objects.\n` +
+            `Tip: Click a member, open the Properties panel, and copy the exact property name.`;
+        } else {
+          await API.markup.addTextMarkup(markupsToAdd);
+          statusEl.textContent =
+            `Added ${markupsToAdd.length} mark label(s).` +
+            (missingPropCount > 0 ? `\n(${missingPropCount} selected object(s) did not have "${targetProp}")` : "");
+        }
+      } catch (err) {
+        statusEl.textContent = "Error creating markups: " + err.message;
+      } finally {
+        stampBtn.disabled = false;
+      }
+    });
+
+    init();
+  </script>
+</body>
+</html>
