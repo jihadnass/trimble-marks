@@ -1,9 +1,7 @@
 {
   "title": "Auto Member Marks",
-  "url": "https://jihadnass.github.io/trimble-marks/index.html",
-  "icon": "https://cdn-icons-png.flaticon.com/512/1828/1828919.png",
+  "url": "https://github.io",
+  "icon": "https://flaticon.com",
   "description": "Places 3D text markups showing the mark number for selected members.",
-  "configCommand": "do_config",
-  "enabled": true,
-  "extensionType": "3dViewer"
+  "extensionType": ["3dviewer"]
 }
