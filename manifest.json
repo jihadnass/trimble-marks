@@ -5,7 +5,5 @@
   "description": "Places 3D text markups showing the mark number for selected members.",
   "configCommand": "do_config",
   "enabled": true,
-  "capabilities": [
-    "3dViewer"
-  ]
+  "extensionType": "3dViewer"
 }
